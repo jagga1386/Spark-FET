@@ -1,0 +1,40 @@
+name: Build plugins
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+          - os: macos-latest
+            name: macOS
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Collect plugins
+        shell: bash
+        run: |
+          mkdir -p out
+          find build -path "*_artefacts/Release/VST3/*.vst3" -maxdepth 6 -prune -exec cp -R {} out/ \;
+          find build -path "*_artefacts/Release/AU/*.component" -maxdepth 6 -prune -exec cp -R {} out/ \; || true
+          ls -la out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spark-Plugins-${{ matrix.name }}
+          path: out
