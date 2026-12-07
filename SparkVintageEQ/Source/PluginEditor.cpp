@@ -106,8 +106,67 @@ ResponseCurve::ResponseCurve (VintageEqProcessor& p) : proc (p)
     model = proc.info.create();
     model->setSampleRate (192000.0);   // high rate so the drawn curve doesn't cramp near 20k
     values.resize (proc.info.params.size());
+    fftData.assign ((size_t) kFftSize * 2, 0.0f);
+    pre.db.assign (kPoints, -120.0f);
+    post.db.assign (kPoints, -120.0f);
     timerCallback();
     startTimerHz (30);
+}
+
+void ResponseCurve::analyse (const ScopeBuffer& scope, Spectrum& s)
+{
+    const int pos = scope.pos.load (std::memory_order_acquire);
+    const bool fresh = pos != s.lastPos;
+    s.lastPos = pos;
+
+    if (! fresh)   // host stopped processing: let the display fall away
+    {
+        for (auto& v : s.db) v = jmax (-120.0f, v - 3.0f);
+        return;
+    }
+
+    // Copy the newest kFftSize samples out of the ring
+    for (int i = 0; i < kFftSize; ++i)
+        fftData[(size_t) i] = scope.buf[(size_t) ((pos - kFftSize + i) & (ScopeBuffer::kSize - 1))];
+    std::fill (fftData.begin() + kFftSize, fftData.end(), 0.0f);
+    window.multiplyWithWindowingTable (fftData.data(), (size_t) kFftSize);
+    fft.performFrequencyOnlyForwardTransform (fftData.data(), true);
+
+    const double rate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 44100.0;
+    const float binHz = (float) rate / (float) kFftSize;
+    const float norm = 4.0f / (float) kFftSize;   // Hann coherent gain, one-sided
+    const float lmin = std::log10 (20.0f), lmax = std::log10 (20000.0f);
+    const int maxBin = kFftSize / 2 - 1;
+
+    for (int p = 0; p < kPoints; ++p)
+    {
+        const float f0 = std::pow (10.0f, lmin + (lmax - lmin) * ((float) p - 0.5f) / (float) (kPoints - 1));
+        const float f1 = std::pow (10.0f, lmin + (lmax - lmin) * ((float) p + 0.5f) / (float) (kPoints - 1));
+        const float fc = std::sqrt (f0 * f1);
+
+        float mag = 0.0f;
+        int b0 = (int) std::floor (f0 / binHz), b1 = (int) std::ceil (f1 / binHz);
+        b0 = jlimit (1, maxBin, b0);
+        b1 = jlimit (1, maxBin, b1);
+        if (b1 - b0 <= 1)
+        {
+            // Low end: fewer bins than pixels, so interpolate between neighbours
+            const float fb = jlimit (1.0f, (float) maxBin - 1.0f, fc / binHz);
+            const int i = (int) fb;
+            const float fr = fb - (float) i;
+            mag = fftData[(size_t) i] * (1.0f - fr) + fftData[(size_t) i + 1] * fr;
+        }
+        else
+        {
+            for (int b = b0; b <= b1; ++b) mag = jmax (mag, fftData[(size_t) b]);
+        }
+
+        // +3 dB/octave tilt around 1 kHz so a typical mix reads roughly flat
+        float db = Decibels::gainToDecibels (mag * norm, -120.0f) + 3.0f * std::log2 (fc / 1000.0f);
+
+        auto& v = s.db[(size_t) p];
+        v = db > v ? v + (db - v) * 0.6f : jmax (db, v - 1.5f);   // fast rise, slow fall
+    }
 }
 
 void ResponseCurve::timerCallback()
@@ -118,8 +177,11 @@ void ResponseCurve::timerCallback()
     {
         last = values;
         model->compute (values.data());
-        repaint();
     }
+
+    analyse (proc.preScope, pre);
+    analyse (proc.postScope, post);
+    repaint();
 }
 
 void ResponseCurve::paint (Graphics& g)
@@ -155,6 +217,39 @@ void ResponseCurve::paint (Graphics& g)
         if (db > -0.5f && db < 0.5f) continue;
         g.setColour (t.dim.withAlpha (0.7f));
         g.drawText ((db > 0 ? "+" : "") + String ((int) db), Rectangle<float> (plot.getX() + 2.0f, y - 6.0f, 30.0f, 12.0f), Justification::left);
+    }
+
+    // Live spectrum: input faint, output in the accent colour (own scale: -100..-10 dB)
+    {
+        auto ySpec = [&] (float db) { return plot.getBottom() - jlimit (0.0f, 1.0f, (db + 100.0f) / 90.0f) * plot.getHeight(); };
+        auto drawSpec = [&] (const Spectrum& s, Colour c, float fillAlpha, float lineAlpha)
+        {
+            Path l, f;
+            for (int p = 0; p < kPoints; ++p)
+            {
+                const float x = plot.getX() + plot.getWidth() * (float) p / (float) (kPoints - 1);
+                const float y = ySpec (s.db[(size_t) p]);
+                if (p == 0) { l.startNewSubPath (x, y); f.startNewSubPath (x, plot.getBottom()); }
+                else l.lineTo (x, y);
+                f.lineTo (x, y);
+            }
+            f.lineTo (plot.getRight(), plot.getBottom());
+            f.closeSubPath();
+            g.setGradientFill (ColourGradient (c.withAlpha (fillAlpha), 0.0f, plot.getY() + plot.getHeight() * 0.3f,
+                                               c.withAlpha (0.0f), 0.0f, plot.getBottom(), false));
+            g.fillPath (f);
+            g.setColour (c.withAlpha (lineAlpha));
+            g.strokePath (l, PathStrokeType (1.2f, PathStrokeType::curved));
+        };
+        drawSpec (pre, t.dim, 0.12f, 0.4f);
+        drawSpec (post, t.accent, 0.22f, 0.6f);
+
+        g.setFont (FontOptions (10.0f));
+        auto legend = Rectangle<float> (plot.getRight() - 84.0f, plot.getY() + 1.0f, 84.0f, 12.0f);
+        g.setColour (t.dim.withAlpha (0.8f));
+        g.drawText ("IN", legend.removeFromLeft (40.0f), Justification::right);
+        g.setColour (t.accent.withAlpha (0.9f));
+        g.drawText ("OUT", legend, Justification::right);
     }
 
     Path line, fill;
