@@ -167,6 +167,8 @@ void VintageEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     driveGain.setTargetValue (driveToGain (pDrive->load()));
     outGain.setTargetValue (juce::Decibels::decibelsToGain (pOutput->load()));
 
+    preScope.push (buffer.getReadPointer (0), buffer.getReadPointer (1), numSamples);
+
     juce::dsp::AudioBlock<float> block (buffer);
     auto stereo = block.getSubsetChannelBlock (0, 2);
 
@@ -179,6 +181,8 @@ void VintageEqProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         processOversampled (up);
         oversampler->processSamplesDown (chunk);
     }
+
+    postScope.push (buffer.getReadPointer (0), buffer.getReadPointer (1), numSamples);
 }
 
 juce::AudioProcessorEditor* VintageEqProcessor::createEditor()
