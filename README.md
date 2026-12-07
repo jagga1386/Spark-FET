@@ -1,6 +1,6 @@
 # Spark Plugins
 
-Six audio plugins (VST3 for Windows and Mac, plus AU on Mac), built with JUCE.
+Seven audio plugins (VST3 for Windows and Mac, plus AU on Mac), built with JUCE.
 
 | Plugin | What it does |
 |---|---|
@@ -10,6 +10,7 @@ Six audio plugins (VST3 for Windows and Mac, plus AU on Mac), built with JUCE.
 | **Spark Brit EQ** | Neve-style console EQ with transformer weight. |
 | **Spark Tube EQ** | Pultec-style program EQ with tube glow. |
 | **Spark Master Check** | Loudness + true-peak mastering: Atmos / Apple / Spotify / YouTube targets, reference-track matching (loudness + tonal match EQ) and A/B. |
+| **Spark Tune** | Real-time vocal tuner: key/scale snapping, retune speed (natural to hard), humanize, natural vibrato, formant control, two harmony voices, MIDI target notes and key detection. |
 
 Each folder has its own README with details.
 
