@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_dsp/juce_dsp.h>
 #include "PluginProcessor.h"
 
 //==============================================================================
@@ -28,6 +29,20 @@ public:
 
 private:
     void timerCallback() override;
+
+    // Live analyzer: FFT of the latest input/output samples, drawn behind the curve
+    struct Spectrum
+    {
+        std::vector<float> db;   // smoothed level per display point
+        int lastPos = -1;
+    };
+    void analyse (const ScopeBuffer&, Spectrum&);
+
+    static constexpr int kFftOrder = 12, kFftSize = 1 << kFftOrder, kPoints = 240;
+    juce::dsp::FFT fft { kFftOrder };
+    juce::dsp::WindowingFunction<float> window { (size_t) kFftSize, juce::dsp::WindowingFunction<float>::hann, false };
+    std::vector<float> fftData;
+    Spectrum pre, post;
 
     VintageEqProcessor& proc;
     std::unique_ptr<vq::EqModel> model;
